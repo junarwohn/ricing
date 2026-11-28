@@ -27,9 +27,10 @@ sudo pacman -Syu --needed "${packages[@]}"
 
 ## 카카오톡 트레이 보정
 
-전용 Wine 프리픽스 `~/.local/share/kakaotalk`에 카카오톡을 설치한 경우 선택적으로 적용할 수 있습니다. Arch에서 `wine`, `gcc`, `python-dbus`, `python-gobject`, `xorg-xprop`가 필요합니다. 기존 보정은 단일 활성 모니터에서 동작합니다.
+전용 Wine 프리픽스 `~/.local/share/kakaotalk`에 카카오톡을 설치한 경우 선택적으로 적용할 수 있습니다. Arch에서는 `plasma-workspace`에 포함된 `xembedsniproxy`가 카카오톡의 X11 트레이 아이콘을 Waybar에 전달합니다. Hyprland는 이 프로그램이 설치된 경우에만 서비스를 시작합니다. 보정은 단일 활성 모니터에서 동작합니다.
 
 ```bash
+sudo pacman -S --needed plasma-workspace wine gcc python-dbus python-gobject xorg-xprop
 ./install.sh --with-kakaotalk
 systemctl --user daemon-reload
 systemctl --user enable kakaotalk-tray-fix.service

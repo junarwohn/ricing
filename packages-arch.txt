@@ -34,7 +34,6 @@ btop
 breeze
 breeze-gtk
 ocean-sound-theme
-plasma-workspace
 noto-fonts
 noto-fonts-cjk
 otf-font-awesome

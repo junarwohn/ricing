@@ -45,7 +45,8 @@ hl.config({
 -- See https://wiki.hypr.land/configuring/core/autostart/
 
 hl.on("hyprland.start", function ()
-    hl.exec_cmd("systemctl --user start hyprpolkitagent.service hyprpaper.service waybar.service swaync.service waybar-controls.service plasma-xembedsniproxy.service")
+    hl.exec_cmd("systemctl --user start hyprpolkitagent.service hyprpaper.service waybar.service swaync.service waybar-controls.service")
+    hl.exec_cmd("if command -v xembedsniproxy >/dev/null; then systemctl --user start plasma-xembedsniproxy.service; fi")
     hl.exec_cmd("/usr/bin/fcitx5")
 end)
 
