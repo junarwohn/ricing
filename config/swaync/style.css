@@ -1,0 +1,42 @@
+:root {
+    --cc-bg: #211b31;
+    --noti-border-color: #514561;
+    --noti-bg: 34, 28, 50;
+    --noti-bg-alpha: 0.98;
+    --noti-bg-darker: #1b1728;
+    --noti-bg-hover: #302743;
+    --noti-bg-focus: #352b50;
+    --text-color: #eee8fa;
+    --bg-selected: #cbb8fc;
+    --notification-icon-size: 40px;
+    --font-size-body: 13px;
+    --font-size-summary: 14px;
+}
+
+.control-center {
+    border: 1px solid var(--noti-border-color);
+}
+
+.notification-row .notification-background .notification .notification-default-action {
+    padding: 9px;
+}
+
+.floating-notifications .notification-row .notification-background .notification.low,
+.floating-notifications .notification-row .notification-background .notification.normal {
+    padding-bottom: 4px;
+    background-image: linear-gradient(#cbb8fc, #cbb8fc), linear-gradient(#514561, #514561);
+    background-repeat: no-repeat;
+    background-position: left bottom;
+    background-size: 100% 3px, 100% 3px;
+    animation: popup-time-left 5s linear forwards;
+}
+
+/* SwayNC gives the popup a fresh timeout after the pointer leaves it. */
+.floating-notifications .notification-row .notification-background .notification:hover {
+    animation: none;
+}
+
+@keyframes popup-time-left {
+    from { background-size: 100% 3px, 100% 3px; }
+    to { background-size: 0% 3px, 100% 3px; }
+}

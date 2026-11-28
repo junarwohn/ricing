@@ -1,0 +1,32 @@
+{
+    "$schema": "/etc/xdg/swaync/configSchema.json",
+    "positionX": "right",
+    "positionY": "top",
+    "ignore-gtk-theme": true,
+    "timeout": 5,
+    "timeout-low": 5,
+    "timeout-critical": 0,
+    "notification-window-width": 380,
+    "transition-time": 150,
+    "control-center-width": 420,
+    "control-center-height": 580,
+    "fit-to-screen": false,
+    "layer-shell-cover-screen": false,
+    "control-center-margin-top": 7,
+    "control-center-margin-right": 10,
+    "text-empty": "새 알림이 없습니다",
+    "widgets": ["title", "dnd", "notifications"],
+    "widget-config": {
+        "title": {
+            "text": "알림센터",
+            "clear-all-button": true,
+            "button-text": "모두 지우기"
+        },
+        "dnd": {
+            "text": "방해 금지"
+        },
+        "notifications": {
+            "vexpand": true
+        }
+    }
+}

@@ -1,0 +1,14 @@
+[Unit]
+Description=Repair KakaoTalk Wine tray mouse interactions
+After=plasma-xembedsniproxy.service
+PartOf=graphical-session.target
+ConditionPathIsExecutable=%h/.local/share/kakaotalk-tray-fix/tray-menu-position.exe
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python "%h/.local/share/kakaotalk-tray-fix/tray-fix.py"
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target

@@ -1,0 +1,387 @@
+#!/usr/bin/env python3
+"""Lightweight system & thermal sampler for Waybar and Quickshell.
+
+Collects CPU usage, coretemp Package id 0, ACPI SEN1 platform temp, RAM usage,
+and ACPI gpe6E interrupt rate every 3 seconds with minimal overhead, writing a
+5-minute ring buffer to $XDG_RUNTIME_DIR/gram-monitor-history.json and streaming
+Waybar JSON lines on stdout.
+"""
+
+import argparse
+import glob
+import json
+import os
+import signal
+import sys
+import time
+from pathlib import Path
+
+INTERVAL_SEC = 3.0
+MAX_SAMPLES = 100  # 100 * 3s = 5 minutes
+RUNTIME_DIR = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
+HISTORY_PATH = RUNTIME_DIR / "gram-monitor-history.json"
+
+
+def read_text(path: str | Path) -> str | None:
+    try:
+        return Path(path).read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+
+
+def find_coretemp_pkg() -> str | None:
+    for hwmon in sorted(glob.glob("/sys/class/hwmon/hwmon*")):
+        if read_text(f"{hwmon}/name") != "coretemp":
+            continue
+        for label_path in sorted(glob.glob(f"{hwmon}/temp*_label")):
+            if read_text(label_path) == "Package id 0":
+                return label_path.replace("_label", "_input")
+        fallback = f"{hwmon}/temp1_input"
+        if os.path.exists(fallback):
+            return fallback
+    return None
+
+
+def find_thermal_zone(zone_type: str) -> str | None:
+    for tz in sorted(glob.glob("/sys/class/thermal/thermal_zone*")):
+        if read_text(f"{tz}/type") == zone_type:
+            return tz
+    return None
+
+
+def find_nvme_temps() -> list[str]:
+    paths: list[str] = []
+    for hwmon in sorted(glob.glob("/sys/class/hwmon/hwmon*")):
+        if read_text(f"{hwmon}/name") == "nvme":
+            inp = f"{hwmon}/temp1_input"
+            if os.path.exists(inp):
+                paths.append(inp)
+    return paths
+
+
+def find_acpi_fan_cooling() -> str | None:
+    for cd in sorted(glob.glob("/sys/class/thermal/cooling_device*")):
+        if read_text(f"{cd}/type") == "Fan":
+            return cd
+    return None
+
+
+def read_temp_c(path: str | None) -> float | None:
+    if not path:
+        return None
+    raw = read_text(path)
+    if raw is None:
+        return None
+    try:
+        val = int(raw)
+        if val <= -100000 or val >= 200000:
+            return None
+        return round(val / 1000.0, 1)
+    except ValueError:
+        return None
+
+
+def read_cpu_stat() -> tuple[int, int] | None:
+    raw = read_text("/proc/stat")
+    if not raw:
+        return None
+    first = raw.splitlines()[0].split()
+    if not first or first[0] != "cpu":
+        return None
+    try:
+        nums = [int(x) for x in first[1:]]
+        idle = nums[3] + (nums[4] if len(nums) > 4 else 0)
+        total = sum(nums)
+        return idle, total
+    except (ValueError, IndexError):
+        return None
+
+
+def read_mem_info() -> tuple[float | None, float | None, float | None]:
+    raw = read_text("/proc/meminfo")
+    if not raw:
+        return None, None, None
+    total_kb = avail_kb = None
+    for line in raw.splitlines():
+        if line.startswith("MemTotal:"):
+            total_kb = int(line.split()[1])
+        elif line.startswith("MemAvailable:"):
+            avail_kb = int(line.split()[1])
+        if total_kb is not None and avail_kb is not None:
+            break
+    if not total_kb or avail_kb is None:
+        return None, None, None
+    used_kb = max(0, total_kb - avail_kb)
+    pct = round(used_kb * 100.0 / total_kb, 1)
+    return pct, round(used_kb / 1048576.0, 1), round(total_kb / 1048576.0, 1)
+
+
+def read_gpe6e_count() -> int | None:
+    raw = read_text("/sys/firmware/acpi/interrupts/gpe6E")
+    if not raw:
+        return None
+    try:
+        return int(raw.split()[0])
+    except (ValueError, IndexError):
+        return None
+
+
+def read_meta(int3400_tz: str | None, fan_cd: str | None) -> dict:
+    epp = read_text("/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference")
+    max_perf = read_text("/sys/devices/system/cpu/intel_pstate/max_perf_pct")
+    no_turbo = read_text("/sys/devices/system/cpu/intel_pstate/no_turbo")
+    fan_mode = read_text("/sys/devices/platform/lg-laptop/fan_mode")
+    ac_online = read_text("/sys/class/power_supply/ADP1/online")
+    int3400_mode = read_text(f"{int3400_tz}/mode") if int3400_tz else None
+
+    fan_cur = read_text(f"{fan_cd}/cur_state") if fan_cd else None
+    fan_max = read_text(f"{fan_cd}/max_state") if fan_cd else None
+
+    pl1_uw = read_text("/sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw")
+    pl2_uw = read_text("/sys/class/powercap/intel-rapl:0/constraint_1_power_limit_uw")
+    pl1_w = round(int(pl1_uw) / 1_000_000.0, 1) if pl1_uw and pl1_uw.isdigit() else None
+    pl2_w = round(int(pl2_uw) / 1_000_000.0, 1) if pl2_uw and pl2_uw.isdigit() else None
+
+    fan_mode_label = {"0": "Optimal", "1": "Silent", "2": "Perf"}.get(fan_mode or "", fan_mode or "?")
+    return {
+        "epp": epp,
+        "max_perf_pct": int(max_perf) if max_perf and max_perf.isdigit() else None,
+        "turbo": (no_turbo == "0") if no_turbo in ("0", "1") else None,
+        "fan_mode": fan_mode_label,
+        "fan_state": f"{fan_cur}/{fan_max}" if fan_cur and fan_max else None,
+        "int3400_mode": int3400_mode,
+        "ac_online": (ac_online == "1") if ac_online in ("0", "1") else None,
+        "pl1_w": pl1_w,
+        "pl2_w": pl2_w,
+    }
+
+
+class Sampler:
+    def __init__(self, interval: float = INTERVAL_SEC):
+        self.interval = interval
+        self.pkg_path = find_coretemp_pkg()
+        self.sen1_tz = find_thermal_zone("SEN1")
+        self.sen1_path = f"{self.sen1_tz}/temp" if self.sen1_tz else None
+        self.int3400_tz = find_thermal_zone("INT3400 Thermal")
+        self.nvme_paths = find_nvme_temps()
+        self.fan_cd = find_acpi_fan_cooling()
+        self.prev_cpu = read_cpu_stat()
+        self.prev_gpe = read_gpe6e_count()
+        self.prev_mono = time.monotonic()
+
+    def _refresh_sensors_if_needed(self, pkg: float | None, sen1: float | None) -> tuple[float | None, float | None]:
+        if pkg is None:
+            self.pkg_path = find_coretemp_pkg()
+            pkg = read_temp_c(self.pkg_path)
+        if sen1 is None:
+            self.sen1_tz = find_thermal_zone("SEN1")
+            self.sen1_path = f"{self.sen1_tz}/temp" if self.sen1_tz else None
+            sen1 = read_temp_c(self.sen1_path)
+        return pkg, sen1
+
+    def sample(self) -> tuple[dict, dict]:
+        now_mono = time.monotonic()
+        dt = max(0.05, now_mono - self.prev_mono)
+        self.prev_mono = now_mono
+
+        cur_cpu = read_cpu_stat()
+        cpu_pct: float | None = None
+        if cur_cpu and self.prev_cpu:
+            d_idle = cur_cpu[0] - self.prev_cpu[0]
+            d_total = cur_cpu[1] - self.prev_cpu[1]
+            if d_total > 0:
+                cpu_pct = round(max(0.0, min(100.0, (1.0 - d_idle / d_total) * 100.0)), 1)
+        self.prev_cpu = cur_cpu
+
+        cur_gpe = read_gpe6e_count()
+        gpe_rate: float | None = None
+        if cur_gpe is not None and self.prev_gpe is not None and cur_gpe >= self.prev_gpe:
+            gpe_rate = round((cur_gpe - self.prev_gpe) / dt, 1)
+        self.prev_gpe = cur_gpe
+
+        pkg = read_temp_c(self.pkg_path)
+        sen1 = read_temp_c(self.sen1_path)
+        pkg, sen1 = self._refresh_sensors_if_needed(pkg, sen1)
+
+        nvme_vals = [t for t in (read_temp_c(p) for p in self.nvme_paths) if t is not None]
+        nvme_max = max(nvme_vals) if nvme_vals else None
+
+        ram_pct, ram_used_gb, ram_total_gb = read_mem_info()
+        meta = read_meta(self.int3400_tz, self.fan_cd)
+        meta["nvme_max"] = nvme_max
+        meta["ram_used_gb"] = ram_used_gb
+        meta["ram_total_gb"] = ram_total_gb
+
+        point = {
+            "ts": int(time.time()),
+            "cpu": cpu_pct,
+            "pkg": pkg,
+            "sen1": sen1,
+            "ram": ram_pct,
+            "gpe": gpe_rate,
+        }
+        return point, meta
+
+
+def classify_thermal(point: dict) -> str:
+    pkg = point.get("pkg")
+    sen1 = point.get("sen1")
+    gpe = point.get("gpe")
+    if (pkg is not None and pkg >= 90.0) or (sen1 is not None and sen1 >= 80.0):
+        return "critical"
+    if (pkg is not None and pkg >= 80.0) or (sen1 is not None and sen1 >= 75.0):
+        return "hot"
+    if (pkg is not None and pkg >= 70.0) or (sen1 is not None and sen1 >= 65.0) or (gpe is not None and gpe >= 50.0):
+        return "warm"
+    return "normal"
+
+
+def fmt_num(val: float | None, suffix: str = "", digits: int = 0) -> str:
+    if val is None:
+        return "--"
+    if digits == 0:
+        return f"{round(val)}{suffix}"
+    return f"{val:.{digits}f}{suffix}"
+
+
+def build_waybar_payload(point: dict, meta: dict) -> dict:
+    cls = classify_thermal(point)
+    cpu_s = fmt_num(point.get("cpu"), "%")
+    pkg_s = fmt_num(point.get("pkg"), "°C")
+    ram_s = fmt_num(point.get("ram"), "%")
+
+    warn_tag = ""
+    sen1 = point.get("sen1")
+    gpe = point.get("gpe")
+    if cls == "critical":
+        warn_tag = " !"
+    elif sen1 is not None and sen1 >= 75.0:
+        warn_tag = " !"
+    elif gpe is not None and gpe >= 50.0:
+        warn_tag = " ⚡"
+
+    text = f"CPU {cpu_s} · {pkg_s}{warn_tag} · RAM {ram_s}"
+
+    lines = [
+        f"CPU 사용률: {fmt_num(point.get('cpu'), '%', 1)}",
+        f"CPU 패키지: {fmt_num(point.get('pkg'), '°C', 1)}",
+        f"플랫폼 SEN1: {fmt_num(point.get('sen1'), '°C', 1)}  (hot 75°C / crit 80°C)",
+        f"RAM: {fmt_num(point.get('ram'), '%', 1)} ({fmt_num(meta.get('ram_used_gb'), 'G', 1)} / {fmt_num(meta.get('ram_total_gb'), 'G', 1)})",
+    ]
+    if meta.get("nvme_max") is not None:
+        lines.append(f"NVMe 최고: {meta['nvme_max']:.1f}°C")
+    if gpe is not None:
+        storm = "  [인터럽트 폭주]" if gpe >= 50.0 else ""
+        lines.append(f"ACPI GPE 0x6E: {gpe:.1f}/s{storm}")
+    else:
+        lines.append("ACPI GPE 0x6E: 확인 불가")
+
+    pl_s = f"PL1 {meta['pl1_w']:.0f}W / PL2 {meta['pl2_w']:.0f}W" if meta.get("pl1_w") and meta.get("pl2_w") else "PL --"
+    turbo_s = "ON" if meta.get("turbo") else ("OFF" if meta.get("turbo") is False else "?")
+    lines.append(f"전력: EPP {meta.get('epp') or '?'} · max {meta.get('max_perf_pct') or '?'}% · Turbo {turbo_s} · {pl_s}")
+    lines.append(f"냉각: Fan {meta.get('fan_mode') or '?'} ({meta.get('fan_state') or '--'}) · DPTF {meta.get('int3400_mode') or '없음'}")
+    lines.append("좌클릭: 5분 그래프 · 우클릭: btop")
+
+    return {
+        "text": text,
+        "tooltip": "\n".join(lines),
+        "class": cls,
+    }
+
+
+def load_existing_history() -> list[dict]:
+    raw = read_text(HISTORY_PATH)
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+        samples = data.get("samples", [])
+        cutoff = time.time() - (INTERVAL_SEC * MAX_SAMPLES + 60)
+        return [s for s in samples if isinstance(s, dict) and s.get("ts", 0) >= cutoff][-MAX_SAMPLES:]
+    except (ValueError, TypeError):
+        return []
+
+
+def write_history(samples: list[dict], meta: dict, interval: float) -> None:
+    payload = {
+        "updated_at": int(time.time()),
+        "interval_sec": interval,
+        "max_samples": MAX_SAMPLES,
+        "meta": meta,
+        "samples": samples[-MAX_SAMPLES:],
+    }
+    tmp = HISTORY_PATH.with_suffix(".json.tmp")
+    try:
+        tmp.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+        os.replace(tmp, HISTORY_PATH)
+    except OSError:
+        pass
+
+
+def dump_history() -> None:
+    raw = read_text(HISTORY_PATH)
+    if raw:
+        try:
+            data = json.loads(raw)
+            if time.time() - data.get("updated_at", 0) <= 15:
+                sys.stdout.write(raw + "\n")
+                sys.stdout.flush()
+                return
+        except (ValueError, TypeError):
+            pass
+
+    sampler = Sampler(INTERVAL_SEC)
+    time.sleep(0.25)
+    point, meta = sampler.sample()
+    payload = {
+        "updated_at": int(time.time()),
+        "interval_sec": INTERVAL_SEC,
+        "max_samples": MAX_SAMPLES,
+        "meta": meta,
+        "samples": [point],
+    }
+    sys.stdout.write(json.dumps(payload, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="LG Gram thermal & system monitor feed")
+    parser.add_argument("--interval", type=float, default=INTERVAL_SEC)
+    parser.add_argument("--once", action="store_true", help="Print a single Waybar JSON line and exit")
+    parser.add_argument("--dump", action="store_true", help="Print recent 5-minute history JSON and exit")
+    args = parser.parse_args()
+
+    if args.dump:
+        dump_history()
+        return
+
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
+
+    sampler = Sampler(args.interval)
+    samples = load_existing_history()
+
+    # Brief warm-up delta so the very first Waybar line has real CPU % and GPE/s
+    time.sleep(0.3)
+
+    while True:
+        loop_start = time.monotonic()
+        point, meta = sampler.sample()
+        samples.append(point)
+        if len(samples) > MAX_SAMPLES:
+            samples = samples[-MAX_SAMPLES:]
+        write_history(samples, meta, args.interval)
+        payload = build_waybar_payload(point, meta)
+        sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+
+        if args.once:
+            return
+
+        elapsed = time.monotonic() - loop_start
+        sleep_for = max(0.2, args.interval - elapsed)
+        time.sleep(sleep_for)
+
+
+if __name__ == "__main__":
+    main()

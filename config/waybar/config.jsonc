@@ -1,0 +1,103 @@
+{
+    "layer": "top",
+    "position": "top",
+    "height": 40,
+    "margin-top": 8,
+    "margin-left": 10,
+    "margin-right": 10,
+    "margin-bottom": 3,
+    "spacing": 5,
+    "fixed-center": true,
+    "on-sigusr1": "toggle",
+    "modules-left": ["custom/shortcuts", "hyprland/workspaces"],
+    "modules-center": ["clock"],
+    "modules-right": ["tray", "custom/monitor", "network", "backlight", "wireplumber", "battery", "custom/notifications"],
+
+    "custom/shortcuts": {
+        "format": "",
+        "tooltip-format": "단축키 검색  ·  Super + K",
+        "on-click": "$HOME/.local/bin/hypr-shortcuts"
+    },
+    "hyprland/workspaces": {
+        "format": "{name}",
+        "on-click": "activate",
+        "persistent-workspaces": {
+            "*": 5
+        }
+    },
+    "clock": {
+        "format": "{:%m.%d  %H:%M}",
+        "format-alt": "{:%Y-%m-%d  %H:%M:%S}",
+        "tooltip-format": "<tt>{calendar}</tt>",
+        "calendar": {
+            "format": {
+                "today": "<b><span color='#cbb8fc'>{}</span></b>"
+            }
+        }
+    },
+    "tray": {
+        "icon-size": 16,
+        "spacing": 10
+    },
+    "custom/monitor": {
+        "exec": "$HOME/.local/bin/gram-monitor-feed",
+        "return-type": "json",
+        "on-click": "quickshell ipc --path \"${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/waybar-controls/shell.qml\" call controls toggle monitor",
+        "on-click-right": "kitty -e btop"
+    },
+    "network": {
+        "format-wifi": "",
+        "format-ethernet": "",
+        "format-linked": "",
+        "format-disconnected": "",
+        "tooltip-format-wifi": "{essid}  ·  {signalStrength}%",
+        "tooltip-format-ethernet": "{ifname}  ·  {ipaddr}",
+        "tooltip-format-linked": "{ifname}  ·  IP 주소 없음",
+        "tooltip-format-disconnected": "네트워크 연결 끊김",
+        "on-click": "quickshell ipc --path \"${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/waybar-controls/shell.qml\" call controls toggle wifi"
+    },
+    "backlight": {
+        "format": "",
+        "tooltip-format": "화면 밝기 {percent}%",
+        "on-click": "quickshell ipc --path \"${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/waybar-controls/shell.qml\" call controls toggle brightness",
+        "on-scroll-up": "brightnessctl -c backlight set 5%+",
+        "on-scroll-down": "brightnessctl -c backlight -n2 set 5%-"
+    },
+    "wireplumber": {
+        "format": "{icon}",
+        "format-muted": "",
+        "format-icons": ["", "", ""],
+        "tooltip-format": "{node_name}  ·  {volume}%",
+        "scroll-step": 5,
+        "max-volume": 100,
+        "on-click": "quickshell ipc --path \"${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/waybar-controls/shell.qml\" call controls toggle volume",
+        "on-click-right": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
+    },
+    "battery": {
+        "states": {
+            "warning": 25,
+            "critical": 12
+        },
+        "format": "{icon}  {capacity}%",
+        "format-charging": "  {capacity}%",
+        "format-plugged": "  {capacity}%",
+        "format-icons": ["", "", "", "", ""],
+        "tooltip-format": "배터리 {capacity}%  ·  {timeTo}"
+    },
+    "custom/notifications": {
+        "exec": "swaync-client --subscribe-waybar",
+        "return-type": "json",
+        "format": "{icon}",
+        "format-icons": {
+            "none": "",
+            "notification": "",
+            "dnd-none": "",
+            "dnd-notification": "",
+            "inhibited-none": "",
+            "inhibited-notification": "",
+            "dnd-inhibited-none": "",
+            "dnd-inhibited-notification": ""
+        },
+        "on-click": "swaync-client --toggle-panel"
+    }
+}

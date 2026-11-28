@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+shortcuts=$(
+    hyprctl -j binds | jq -er '
+        def modifiers($mask):
+            [[64, "Super"], [4, "Ctrl"], [8, "Alt"], [1, "Shift"],
+             [2, "Caps Lock"], [16, "Mod2"], [32, "Mod3"], [128, "Mod5"]]
+            | map(select(($mask / .[0] | floor) % 2 == 1) | .[1]);
+
+        def key_name:
+            if .key == "" then "Key \(.keycode)"
+            else
+                .key as $key
+                | ({
+                    "return": "Enter", "space": "Space", "tab": "Tab",
+                    "left": "←", "right": "→", "up": "↑", "down": "↓",
+                    "comma": ",", "print": "Print Screen",
+                    "mouse_down": "휠 아래", "mouse_up": "휠 위",
+                    "mouse:272": "왼쪽 마우스", "mouse:273": "오른쪽 마우스"
+                  }[$key | ascii_downcase] // $key)
+            end;
+
+        .[]
+        | select(.key != "" or .keycode > 0)
+        | ((modifiers(.modmask) + [key_name]) | join(" + ")) as $chord
+        | (if .description == "" then .dispatcher else .description end) as $label
+        | $chord + (" " * ([29 - ($chord | length), 2] | max)) + $label
+    '
+)
+
+if [[ ${1:-} == --print ]]; then
+    printf '%s\n' "$shortcuts"
+    exit
+fi
+
+fuzzel --dmenu --only-match --prompt '단축키 검색 › ' \
+    --config "${XDG_CONFIG_HOME:-$HOME/.config}/hypr/shortcuts.ini" \
+    <<< "$shortcuts" >/dev/null

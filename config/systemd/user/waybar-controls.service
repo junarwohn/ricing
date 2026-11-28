@@ -1,0 +1,12 @@
+[Unit]
+Description=Hyprland status bar control popups
+PartOf=graphical-session.target
+After=graphical-session.target
+ConditionEnvironment=HYPRLAND_INSTANCE_SIGNATURE
+ConditionEnvironment=WAYLAND_DISPLAY
+
+[Service]
+Environment=QT_QPA_PLATFORM=wayland
+Environment=QT_QUICK_CONTROLS_STYLE=Basic
+ExecStart=/usr/bin/quickshell --no-duplicate --path "%E/quickshell/waybar-controls/shell.qml"
+Restart=on-failure

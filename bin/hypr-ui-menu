@@ -1,0 +1,18 @@
+#!/bin/sh
+
+panel="${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/waybar-controls/shell.qml"
+choice=$(printf '%s\n' '앱 검색' 'Wi-Fi' '화면 밝기' '볼륨' '발열 모니터' '알림' '단축키' |
+    fuzzel --dmenu --prompt='메뉴 › ' \
+        --background-color=1a1b26ff --text-color=c0caf5ff \
+        --selection-color=292e42ff --selection-text-color=c0caf5ff \
+        --border-color=414868ff) || exit 0
+
+case "$choice" in
+    '앱 검색') exec hyprlauncher ;;
+    'Wi-Fi') exec quickshell ipc --path "$panel" call controls toggle wifi ;;
+    '화면 밝기') exec quickshell ipc --path "$panel" call controls toggle brightness ;;
+    '볼륨') exec quickshell ipc --path "$panel" call controls toggle volume ;;
+    '발열 모니터') exec quickshell ipc --path "$panel" call controls toggle monitor ;;
+    '알림') exec swaync-client --toggle-panel ;;
+    '단축키') exec "$HOME/.local/bin/hypr-shortcuts" ;;
+esac
